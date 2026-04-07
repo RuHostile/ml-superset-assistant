@@ -14,7 +14,7 @@ from typing import Any
 from flask import current_app, request, Response, stream_with_context
 from flask_appbuilder.api import BaseApi, expose, permission_name, protect, safe
 
-from nl_explorer import context_builder, llm_service
+from nl_explorer import context_builder, ollama_llm_service
 from nl_explorer.prompts.system import build_system_prompt
 from nl_explorer.prompts.tools import TOOLS
 from nl_explorer.schemas import (
@@ -62,53 +62,58 @@ class NLExplorerRestApi(BaseApi):
     @permission_name("read")
     def chat(self) -> Response:
         """Send a natural language message and receive an LLM response."""
-        body = request.get_json(force=True) or {}
-        req = ChatRequestSchema().load(body)
-
-        cfg = current_app.config.get("NL_EXPLORER_CONFIG", {})
-        max_datasets = cfg.get("max_datasets_in_context", context_builder.DEFAULT_MAX_DATASETS)
-
-        ctx = context_builder.get_user_context(
-            dataset_id=req.get("dataset_id"),
-            max_datasets=max_datasets,
-        )
         try:
-            from superset.utils.core import get_user
+            body = request.get_json(force=True) or {}
+            req = ChatRequestSchema().load(body)
 
-            user = get_user()
-            current_user_name = f"{user.first_name} {user.last_name}".strip() if user else None
-        except Exception:
-            current_user_name = None
+            cfg = current_app.config.get("NL_EXPLORER_CONFIG", {})
+            max_datasets = cfg.get("max_datasets_in_context", context_builder.DEFAULT_MAX_DATASETS)
 
-        system_prompt = build_system_prompt(ctx, current_user=current_user_name, page_context=req.get("page_context", {}))
+            ctx = context_builder.get_user_context(
+                dataset_id=req.get("dataset_id"),
+                max_datasets=max_datasets,
+            )
+            try:
+                from superset.utils.core import get_user
 
-        messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
-        for turn in req.get("conversation", []):
-            messages.append({"role": turn["role"], "content": turn["content"]})
-        messages.append({"role": "user", "content": req["message"]})
+                user = get_user()
+                current_user_name = f"{user.first_name} {user.last_name}".strip() if user else None
+            except Exception:
+                current_user_name = None
 
-        if req.get("stream"):
-            return self._stream_chat(messages, req)
+            system_prompt = build_system_prompt(
+                ctx, current_user=current_user_name, page_context=req.get("page_context", {})
+            )
 
-        return self._sync_chat(messages, req)
+            messages: list[dict[str, Any]] = [{"role": "system", "content": system_prompt}]
+            for turn in req.get("conversation", []):
+                messages.append({"role": turn["role"], "content": turn["content"]})
+            messages.append({"role": "user", "content": req["message"]})
+
+            if req.get("stream"):
+                return self._stream_chat(messages, req)
+
+            return self._sync_chat(messages, req)
+        except Exception as exc:
+            logger.exception("NL Explorer chat failed")
+            return self.response_500(message=str(exc))
 
     def _sync_chat(self, messages: list[dict], req: dict) -> Response:
         """Run a synchronous (non-streaming) chat turn with tool call loop."""
         MAX_TOOL_ROUNDS = 5
 
         for _ in range(MAX_TOOL_ROUNDS):
-            result = llm_service.chat(messages=messages, tools=TOOLS, stream=False)
+            result = ollama_llm_service.chat(messages=messages, tools=TOOLS, stream=False)
             assert isinstance(result, dict)
 
             tool_calls = result.get("tool_calls", [])
             if not tool_calls:
                 break
 
-            # Build a properly-formatted OpenAI-style assistant message so that
-            # LiteLLM can correctly translate it to Bedrock's converse format.
+            # OpenAI-style assistant message + tool_calls for the next LLM round.
             messages.append({
                 "role": "assistant",
-                "content": result.get("message") or None,
+                "content": result.get("message") or "",
                 "tool_calls": [
                     {
                         "id": tc["id"],
@@ -121,13 +126,12 @@ class NLExplorerRestApi(BaseApi):
                     for tc in tool_calls
                 ],
             })
-            # Each tool result must reference the matching tool_call_id so that
-            # Bedrock receives exactly one toolResult per toolUse block.
             for tc in tool_calls:
-                raw = llm_service.dispatch_tool_call(tc["name"], tc["arguments"])
+                raw = ollama_llm_service.dispatch_tool_call(tc["name"], tc["arguments"])
                 messages.append({
                     "role": "tool",
                     "tool_call_id": tc["id"],
+                    "tool_name": tc["name"],
                     "content": raw["content"],
                 })
 
@@ -149,7 +153,7 @@ class NLExplorerRestApi(BaseApi):
 
         def generate():  # type: ignore[return]
             try:
-                gen = llm_service.chat(messages=messages, tools=TOOLS, stream=True)
+                gen = ollama_llm_service.chat(messages=messages, tools=TOOLS, stream=True)
                 for chunk in gen:  # type: ignore[union-attr]
                     yield chunk
             except Exception as exc:
@@ -176,7 +180,7 @@ class NLExplorerRestApi(BaseApi):
         req = ExecuteRequestSchema().load(body)
         action = req["action"]
 
-        result = llm_service.dispatch_tool_call(action["type"], action.get("payload", {}))
+        result = ollama_llm_service.dispatch_tool_call(action["type"], action.get("payload", {}))
         payload = json.loads(result.get("content", "{}"))
 
         response_payload = {
@@ -198,7 +202,8 @@ class NLExplorerRestApi(BaseApi):
         """Return non-sensitive plugin configuration for the frontend."""
         cfg = current_app.config.get("NL_EXPLORER_CONFIG", {})
         payload = {
-            "model": cfg.get("model", "gpt-4o"),
+            "model": cfg.get("model", "llama3.2"),
+            "llm_backend": "ollama",
             "streaming_enabled": cfg.get("streaming", True),
             "max_datasets_in_context": cfg.get(
                 "max_datasets_in_context", context_builder.DEFAULT_MAX_DATASETS

@@ -4,10 +4,15 @@ Marshmallow schemas for NL Explorer API request/response validation.
 
 from __future__ import annotations
 
-from marshmallow import fields, Schema, validate
+from marshmallow import EXCLUDE, fields, Schema, validate
 
 
 class MessageSchema(Schema):
+    """Chat message; client may send extra keys (e.g. actions) from prior responses — ignore them."""
+
+    class Meta:
+        unknown = EXCLUDE
+
     role = fields.Str(required=True, validate=validate.OneOf(["user", "assistant", "system"]))
     content = fields.Str(required=True)
 
@@ -85,5 +90,6 @@ class ExecuteResponseSchema(Schema):
 
 class PluginConfigResponseSchema(Schema):
     model = fields.Str()
+    llm_backend = fields.Str(load_default="ollama")
     streaming_enabled = fields.Bool()
     max_datasets_in_context = fields.Int()

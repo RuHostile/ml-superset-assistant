@@ -9,7 +9,7 @@ Users can type natural language queries in an embedded chat panel to explore dat
 ## Features
 
 - 💬 **Embedded chat UI** — dedicated "Ask Data" page + floating panel in Explore and Dashboard views
-- 🤖 **Provider-agnostic LLM** — powered by [LiteLLM](https://github.com/BerriAI/litellm), supports OpenAI, Anthropic Claude, Ollama, AWS Bedrock, and more
+- 🤖 **Ollama integration** — chat runs against a local or remote [Ollama](https://ollama.com/) server (`POST /api/chat` via `ollama_llm_service.py`)
 - 📊 **Chart & dashboard creation** — LLM can preview charts (Explore links), save charts, and build dashboards
 - 🔒 **Superset-native security** — all endpoints require Superset authentication; SQL execution and chart creation respect existing dataset/database permissions
 - 📦 **Plugin architecture** — no core Superset modifications required; deployed as a `.supx` extension or pip package
@@ -48,8 +48,9 @@ Edit `superset_config_custom.py` (or set environment variables):
 
 ```python
 NL_EXPLORER_CONFIG = {
-    "model": "gpt-4o",                    # LiteLLM model string
-    "api_key": os.environ["LLM_API_KEY"], # Provider API key
+    # Must support tool calling — not plain llama3. See https://ollama.com/search?c=tool
+    "model": "ollama/llama3.2",
+    "api_base": "http://127.0.0.1:11434",
     "streaming": True,
 }
 ```
@@ -71,28 +72,17 @@ All settings go in `superset_config.py` under the `NL_EXPLORER_CONFIG` dict.
 
 | Key | Default | Description |
 |-----|---------|-------------|
-| `model` | `"gpt-4o"` | LiteLLM model string (see examples below) |
-| `api_key` | `None` | LLM provider API key |
-| `api_base` | `None` | Custom base URL (for Ollama, vLLM, etc.) |
+| `model` | `"ollama/llama3.2"` | Ollama model with **tool support** (`ollama/` prefix optional; plain `llama3` does not support tools) |
+| `api_base` | `http://127.0.0.1:11434` | Ollama HTTP API base URL |
 | `streaming` | `True` | Enable SSE streaming responses |
-| `max_tokens` | `4096` | Max tokens per LLM response |
+| `max_tokens` | (unset) | Passed to Ollama as `num_predict` when set |
 | `max_datasets_in_context` | `20` | Max datasets included in system prompt |
-
-### LiteLLM model examples
-
-| Provider | Model string |
-|----------|-------------|
-| OpenAI | `"gpt-4o"`, `"gpt-4.1"` |
-| Anthropic | `"claude-3-5-sonnet-20241022"` |
-| Ollama (local) | `"ollama/llama3"` + `api_base="http://ollama:11434"` |
-| AWS Bedrock | `"bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0"` |
-| Azure OpenAI | `"azure/<deployment>"` + `api_base`, `api_key` |
 
 ---
 
 ## API Endpoints
 
-All endpoints live under `/api/v1/extensions/nl_explorer/` and require Superset authentication.
+All endpoints live under `/api/v1/nl_explorer/` and require Superset authentication.
 
 | Method | Path | Description |
 |--------|------|-------------|
@@ -128,16 +118,16 @@ uv build
 Chat UI (React)
     │
     ▼
-POST /api/v1/extensions/nl_explorer/chat
+POST /api/v1/nl_explorer/chat
     │
     ▼
 NLExplorerRestApi.chat()
     ├── context_builder.get_user_context()  ← Superset DatasetDAO
     ├── prompts/system.py                   ← Build system prompt
-    └── llm_service.chat()                  ← LiteLLM call
+    └── ollama_llm_service.chat()           ← Ollama HTTP /api/chat
             │
             ▼ (tool calls)
-    llm_service.dispatch_tool_call()
+    tool_dispatch.dispatch_tool_call()
             ├── context_builder             ← list/describe datasets
             ├── chart_creator.preview_chart ← Explore URL
             ├── chart_creator.create_chart  ← Superset CreateChartCommand

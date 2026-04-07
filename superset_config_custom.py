@@ -3,45 +3,54 @@
 # Drop this file into your custom Superset image at:
 #   /app/pythonpath/superset_config_docker.py
 #
-# It enables the NL Explorer extension and configures the LLM provider.
+# It enables the NL Explorer extension. Defaults target Ollama (no API key).
+# Override with environment variables at runtime.
+#
+# Local Superset CLI: set those in the shell, not in this file, e.g. PowerShell:
+#   $env:FLASK_APP = "superset"
+#   $env:SUPERSET_SECRET_KEY = "<generated-secret>"   # optional; SECRET_KEY below also works
 
 import os
+import secrets
 
-# Enable the Superset extension system
+# Superset refuses the stock placeholder secret; set SUPERSET_SECRET_KEY for stable sessions.
+SECRET_KEY = os.environ.get("SUPERSET_SECRET_KEY") or secrets.token_hex(32)
+
+# Enable the Superset extension system (used by newer extension loaders; harmless on 5.x)
 FEATURE_FLAGS = {
     "ENABLE_EXTENSIONS": True,
 }
 
-# Point to the directory containing .supx extension files, OR
-# use LOCAL_EXTENSIONS to point at an installed package.
-#
-# Option 1 — .supx file approach:
-# EXTENSIONS_PATH = "/opt/superset/extensions"
-#
-# Option 2 — pip-installed package approach:
 import nl_explorer
+
 LOCAL_EXTENSIONS = [nl_explorer.extension_path()]
 
-# NL Explorer LLM configuration.
-# Set the LLM_API_KEY environment variable in your Docker run command
-# or docker-compose.yml.
+# Required on Apache Superset 5.x: the manifest/LOCAL_EXTENSIONS path does not call our
+# entrypoint — register() injects tail_js_custom_extra.html (floating Ask Data button) and
+# mounts /nl-explorer/ + the REST API.
+def FLASK_APP_MUTATOR(app):  # noqa: N802  # Flask / Superset config naming convention
+    from nl_explorer.entrypoint import register
+
+    register(app)
+
+# --- NL Explorer (Ollama HTTP via ollama_llm_service) ---
+# Use a model that supports tool/function calling — not plain "llama3" (Ollama rejects tools).
+# Example: ollama pull llama3.2
+# See https://ollama.com/search?c=tool
+#
+# Environment variables:
+#   NL_EXPLORER_MODEL     Model (default ollama/llama3.2; "ollama/" prefix is stripped for Ollama)
+#   NL_EXPLORER_API_BASE  Ollama HTTP API (default: http://127.0.0.1:11434)
+
 NL_EXPLORER_CONFIG = {
-    # LiteLLM model string — examples:
-    #   "gpt-4o"                          (OpenAI)
-    #   "claude-3-5-sonnet-20241022"      (Anthropic)
-    #   "ollama/llama3"                   (Ollama, set api_base below)
-    #   "bedrock/anthropic.claude-3-5-sonnet-20241022-v2:0"  (AWS Bedrock)
-    "model": os.environ.get("NL_EXPLORER_MODEL", "gpt-4o"),
-
-    # API key for the provider (not needed for Ollama)
-    "api_key": os.environ.get("LLM_API_KEY"),
-
-    # Optional: base URL for Ollama or other custom endpoints
-    # "api_base": "http://ollama:11434",
-
-    # Whether to use SSE streaming for chat responses
+    "model": os.environ.get("NL_EXPLORER_MODEL", "ollama/llama3.2"),
     "streaming": True,
-
-    # Maximum number of datasets included in the LLM system prompt
     "max_datasets_in_context": 20,
 }
+
+if "NL_EXPLORER_API_BASE" in os.environ:
+    base = os.environ["NL_EXPLORER_API_BASE"].strip()
+    if base:
+        NL_EXPLORER_CONFIG["api_base"] = base
+else:
+    NL_EXPLORER_CONFIG["api_base"] = "http://127.0.0.1:11434"

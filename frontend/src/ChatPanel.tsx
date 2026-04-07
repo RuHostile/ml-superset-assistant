@@ -12,7 +12,7 @@ interface Message {
   content: string;
 }
 
-const API_BASE = "/api/v1/extensions/nl_explorer";
+const API_BASE = "/api/v1/nl_explorer";
 
 /**
  * Floating collapsible chat panel injected into Explore and Dashboard views

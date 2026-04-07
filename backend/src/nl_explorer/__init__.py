@@ -12,14 +12,19 @@ from pathlib import Path
 
 
 def extension_path() -> str:
-    """Return the path to the bundled extension directory.
+    """Return the path to the bundled extension directory (folder containing extension.json).
 
     Use this in superset_config.py::
 
         import nl_explorer
         LOCAL_EXTENSIONS = [nl_explorer.extension_path()]
     """
-    return str(Path(__file__).parent.parent.parent)
+    here = Path(__file__).resolve().parent
+    for anc in [here, *here.parents]:
+        if (anc / "extension.json").is_file():
+            return str(anc)
+    # Fallback: dev tree backend/src/nl_explorer -> repo root is four levels up from __file__
+    return str(Path(__file__).resolve().parent.parent.parent.parent)
 
 
 __all__ = ["extension_path"]
