@@ -35,6 +35,11 @@ include = [
     "README.md",
     "pyproject.toml",
 ]
+# Do not pack local venvs or node_modules — huge, non-reproducible, and on Windows
+# hatch/tar can fail on long paths or odd filenames under e.g. litellm benchmarks.
+exclude = [
+    "frontend/node_modules/**",
+]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

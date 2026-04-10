@@ -14,7 +14,7 @@ import os
 import secrets
 
 # Superset refuses the stock placeholder secret; set SUPERSET_SECRET_KEY for stable sessions.
-SECRET_KEY = os.environ.get("SUPERSET_SECRET_KEY") or secrets.token_hex(32)
+SECRET_KEY = "vcQ0eWvNIh9ObXc1n4aLR8T8W6yonl9nViwlfoaBwZ8=" # os.environ.get("SUPERSET_SECRET_KEY") or secrets.token_hex(32)
 
 # Enable the Superset extension system (used by newer extension loaders; harmless on 5.x)
 FEATURE_FLAGS = {

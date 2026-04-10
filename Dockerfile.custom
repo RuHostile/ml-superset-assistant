@@ -10,6 +10,9 @@ FROM apache/superset:5.0.0
 
 USER root
 
+# PostgreSQL databases (e.g. pgAdmin / local Postgres) need a driver in this image.
+RUN pip install --no-cache-dir psycopg2-binary
+
 # Install the plugin (from PyPI once published, or from local wheel)
 COPY dist/*.whl /tmp/
 RUN pip install /tmp/*.whl
